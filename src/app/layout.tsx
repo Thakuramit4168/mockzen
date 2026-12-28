@@ -1,41 +1,18 @@
 import type { Metadata } from "next";
 import { Montserrat } from "next/font/google";
 import "./globals.css";
-import TopBanner from "@/components/TopBanner";
-import Navbar from "@/components/Navbar";
-import Footer from "@/components/Footer";
-import { TopBannerProvider } from "@/contexts/TopBannerContext";
-import BodyWrapper from "@/components/BodyWrapper";
 
-const montserrat = Montserrat({
-  variable: "--font-montserrat",
-  subsets: ["latin"],
-});
+const montserrat = Montserrat({ variable: "--font-montserrat", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Mockzen",
-  description: "Mockzen App",
+  title: { default: "MockZen: SBI PO and Clerk mock tests", template: "%s | MockZen" },
+  description: "Full-length and section-wise SBI PO and SBI Clerk mock tests with real timing, negative marking and cut-offs, plus an AI interview when you qualify.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${montserrat.variable} antialiased`}
-      >
-        <TopBannerProvider>
-          <TopBanner />
-          <Navbar />
-          <BodyWrapper>
-            {children}
-          </BodyWrapper>
-          <Footer />
-        </TopBannerProvider>
-      </body>
+    <html lang="en" data-scroll-behavior="smooth">
+      <body className={`${montserrat.variable} antialiased`}>{children}</body>
     </html>
   );
 }

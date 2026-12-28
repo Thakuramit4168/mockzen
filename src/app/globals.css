@@ -1,18 +1,131 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --color-ink: #24164f;
+  --color-body: #51467a;
+  --color-violet: #6e24f0;
+  --color-violet-deep: #5716c9;
+  --color-lilac: #dbcef2;
+  --color-mist: #f5f1fd;
+  --color-line: #e3daf5;
+  --color-ok: #137f4e;
+  --color-ok-soft: #dff3e8;
+  --color-no: #c5321f;
+  --color-no-soft: #fce6e2;
+  --color-amber: #e08a00;
 }
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --font-sans: var(--font-montserrat);
 }
 
-body {
-  background: #ffffff;
-  color: #000000;
-  font-family: var(--font-montserrat), Arial, Helvetica, sans-serif;
+/* In the base layer so that utilities such as text-white can override it. */
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 6rem;
+  }
+  body {
+    background: #fff;
+    color: var(--color-body);
+    font-family: var(--font-montserrat), Arial, Helvetica, sans-serif;
+  }
+  h1, h2, h3, h4 {
+    color: var(--color-ink);
+    text-wrap: balance;
+  }
+  button:not(:disabled), summary, select {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-violet);
+    outline-offset: 2px;
+  }
+}
+[inert] {
+  opacity: 0.5;
+}
+
+/* Raised keys: the same block shape as the 3D palette tiles. */
+@utility key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.6rem 1.25rem;
+  border-radius: 0.75rem;
+  font-weight: 700;
+  color: #fff;
+  background: var(--color-violet);
+  box-shadow: 0 4px 0 var(--color-violet-deep);
+  transition: transform 120ms, box-shadow 120ms, background-color 120ms;
+  &:hover {
+    background: #7a35f5;
+  }
+  &:active {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 var(--color-violet-deep);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+@utility key-plain {
+  color: var(--color-ink);
+  background: #fff;
+  box-shadow: 0 4px 0 var(--color-lilac), inset 0 0 0 1.5px var(--color-lilac);
+  &:hover {
+    background: var(--color-mist);
+  }
+  &:active {
+    box-shadow: 0 1px 0 var(--color-lilac), inset 0 0 0 1.5px var(--color-lilac);
+  }
+}
+@utility field {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 0.6rem;
+  border: 1.5px solid var(--color-line);
+  background: #fff;
+  color: var(--color-ink);
+  font-weight: 500;
+}
+@utility wrap {
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 2.5rem);
+}
+
+.tilt {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 250ms ease-out;
+}
+.tilt > .lift {
+  transition: transform 250ms ease-out;
+}
+.tilt:hover > .lift {
+  transform: translateZ(var(--z, 0));
+}
+.turn-in {
+  animation: turn-in 260ms ease-out;
+  transform-origin: left center;
+}
+@keyframes turn-in {
+  from {
+    opacity: 0;
+    transform: perspective(1200px) rotateY(9deg) translateX(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

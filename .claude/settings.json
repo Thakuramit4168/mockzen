@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Skill(claude-api)",
+      "WebFetch(domain:www.oliveboard.in)",
+      "WebFetch(domain:www.adda247.com)",
+      "WebFetch(domain:www.smartkeeda.com)",
+      "WebFetch(domain:testbook.com)",
+      "Bash(npm audit *)",
+      "Bash(npm view *)",
+      "Bash(npm install *)",
+      "Read(//c/Users/IP G3/AppData/Local/Temp/claude/bundled-skills/2.1.358/9f186aab35b00024589822e7c957b395/dataviz/**)",
+      "Bash(timeout 30 node scripts/validate_palette.js \"#6E24F0,#E08A00,#12936A\" --mode light)",
+      "Bash(timeout 30 node scripts/validate_palette.js \"#6E24F0,#E08A00,#12936A,#D1467F,#2B7FD4\" --mode light)",
+      "Bash(node -p \"require\\('next/package.json'\\).version\")",
+      "Bash(python -)",
+      "Bash(timeout 110 node \"C:/Users/IP G3/AppData/Local/Temp/claude/s/266546050016/scratchpad/check.mts\")",
+      "Bash(python -c \"import PIL\")"
+    ]
+  }
+}
