@@ -1,26 +1,22 @@
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { ai, aiError, FALLBACK, MODEL } from "@/lib/ai";
-import { buildPaper } from "@/lib/paper";
-import { spend, verify } from "@/lib/token";
+import { spendAi } from "@/lib/attempts";
+import { query } from "@/lib/db";
+import { readBody, signedIn } from "@/lib/http";
 
 const Feedback = z.object({
   tasks: z.array(z.object({ kind: z.string(), marks: z.number(), outOf: z.number(), strengths: z.string(), improve: z.string() })),
   overall: z.string(),
 });
 
-export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const grant = verify(body?.token);
-  const tasks = grant && buildPaper(grant.exam, null, 0)?.sections.find((s) => s.tasks)?.tasks;
-  if (!grant || !tasks) return Response.json({ code: "locked", error: "This result can no longer be evaluated. Results stay open for seven days." }, { status: 403 });
-  const answers = tasks.map((t) => {
-    const a = body.answers?.[t.id];
-    const text = typeof a?.text === "string" ? a.text.slice(0, 6000).trim() : "";
-    return { t, text, prompt: t.prompts[a?.choice === 1 ? 1 : 0] };
-  });
-  if (!answers.some((a) => a.text)) return Response.json({ code: "bad", error: "There is no written answer to evaluate." }, { status: 400 });
-  if (!spend(grant)) return Response.json({ code: "limit", error: "You have used all the AI requests for this result." }, { status: 429 });
+/** Marks the answers saved with the attempt, not whatever the browser sends now. */
+export const POST = (req: Request) => signedIn(async (user) => {
+  const body = (await readBody(req)) as Record<string, unknown> | null;
+  const standing = await spendAi(body?.attemptId, user.id, "marking");
+  if (standing === "locked" || (standing !== "limit" && !standing.writing.some((w) => w.text.trim()))) return Response.json({ code: "bad", error: "There is no written answer to mark." }, { status: 400 });
+  if (standing === "limit") return Response.json({ code: "limit", error: "You have used all the AI requests for this result." }, { status: 429 });
+  const answers = standing.writing.map((w) => ({ t: w.task, text: w.text.trim(), prompt: w.task.prompts[w.choice] }));
   try {
     const r = await ai().beta.messages.parse({
       model: MODEL,
@@ -31,8 +27,9 @@ export async function POST(req: Request) {
       messages: [{ role: "user", content: answers.map((a, i) => `Task ${i + 1}: ${a.t.kind}, ${a.t.marks} marks, ${a.t.words}\nQuestion: ${a.prompt}\nAnswer:\n${a.text || "(blank)"}`).join("\n\n---\n\n") }],
     });
     if (r.stop_reason !== "end_turn" || !r.parsed_output) throw new Error(`no usable marks: ${r.stop_reason}`);
+    await query("update attempts set writing_feedback = $2 where id = $1", [standing.id, JSON.stringify(r.parsed_output)]);
     return Response.json(r.parsed_output);
   } catch (e) {
     return aiError(e);
   }
-}
+});

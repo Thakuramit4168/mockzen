@@ -46,7 +46,7 @@ export interface WritingTask {
 }
 
 export interface PublicSection {
-  id: SectionId;
+  id: string;
   name: string;
   minutes: number;
   marks: number;
@@ -55,26 +55,34 @@ export interface PublicSection {
 }
 
 export interface PublicPaper {
-  examId: ExamId;
+  /** null for a teacher's mock */
+  examId: ExamId | null;
   title: string;
+  /** Share of a question's marks lost for a wrong answer. */
+  negative: number;
   /** null for the full mock */
   sectionId: SectionId | null;
   set: number;
   sections: PublicSection[];
 }
 
+/** Mockzen papers are identified by exam, section and set; teacher mocks by the attempt opened at the start. */
 export interface SubmitBody {
-  examId: ExamId;
+  attemptId: string;
+  examId: ExamId | null;
   sectionId: SectionId | null;
   set: number;
   category: Category;
   state?: string;
   /** question id to chosen option index */
   answers: Record<string, number>;
+  /** Seconds spent per question id. */
+  times: Record<string, number>;
+  writing: Record<string, { choice: number; text: string }>;
 }
 
 export interface SectionResult {
-  id: SectionId;
+  id: string;
   name: string;
   total: number;
   correct: number;
@@ -88,25 +96,71 @@ export interface GradeResult {
   sections: SectionResult[];
   score: number;
   outOf: number;
-  /** Only for full mocks. */
+  /** Full mocks, and teacher mocks with a pass mark. */
   cutoff: { value: number; label: string; note: string } | null;
   qualified: boolean;
-  /** Signed proof of the result, checked by the AI routes. */
-  token: string | null;
-  review: (Question & { sectionId: SectionId; chosen: number | null })[];
+  /** Empty when a teacher keeps the solutions hidden. */
+  review: (Question & { sectionId: string; chosen: number | null })[];
 }
 
-export interface StoredAttempt {
+export interface AttemptSummary {
   id: string;
   title: string;
-  examId: ExamId;
+  /** null for a teacher's mock */
+  examId: ExamId | null;
   sectionId: SectionId | null;
-  set: number;
   submittedAt: number;
-  /** Seconds spent per question id. */
+  score: number;
+  outOf: number;
+  cutoff: GradeResult["cutoff"];
+  qualified: boolean;
+}
+
+export interface Attempt extends AttemptSummary {
   times: Record<string, number>;
   writing: { task: WritingTask; choice: number; text: string }[];
+  writingFeedback: WritingFeedback | null;
   result: GradeResult;
+  /** Place among everyone who sat a teacher's mock. */
+  rank: { place: number; of: number } | null;
+  /** Set when a teacher is looking at a candidate's paper. */
+  candidate: string | null;
+}
+
+export type Role = "candidate" | "teacher";
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}
+
+export interface MockSection {
+  id: string;
+  name: string;
+  minutes: number;
+  /** Marks for each question. */
+  each: number;
+  questions: Question[];
+}
+/** Everything a teacher can edit. */
+export interface MockDraft {
+  title: string;
+  description: string;
+  /** Shown to every candidate in the library, not only to those with the code. */
+  listed: boolean;
+  negative: number;
+  passPercent: number | null;
+  /** null for no limit */
+  maxAttempts: number | null;
+  /** ISO times */
+  opensAt: string | null;
+  closesAt: string | null;
+  /** Sections stay open until their time runs out. */
+  strict: boolean;
+  /** Candidates see answers and solutions after submitting. */
+  reveal: boolean;
+  sections: MockSection[];
 }
 
 export interface WritingFeedback {

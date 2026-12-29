@@ -3,13 +3,17 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { CATEGORIES, CLERK_STATES, DEFAULT_STATE } from "@/lib/exams";
-import { readJson, saveAttempt, useStored, writeJson } from "@/lib/store";
-import type { Category, GradeResult, PublicPaper, PublicSection, StoredAttempt, WritingTask } from "@/lib/types";
+import { readJson, useStored, writeJson } from "@/lib/store";
+import type { Category, PublicPaper, PublicSection, SubmitBody, WritingTask } from "@/lib/types";
+import KeyStage from "./KeyStage";
+import LocalTime from "./LocalTime";
+import Modal from "./Modal";
 import { PassageView } from "./QuestionBody";
 
 interface Session {
+  attemptId: string;
   category: Category;
   state: string;
   strict: boolean;
@@ -27,7 +31,6 @@ interface Session {
   finished: boolean;
 }
 type Action =
-  | { type: "start"; session: Session }
   | { type: "tick"; now: number }
   | { type: "answer"; id: string; option: number | null }
   | { type: "go"; index: number }
@@ -51,9 +54,8 @@ function without<T>(o: Record<string, T>, key: string): Record<string, T> {
 function makeReducer(paper: PublicPaper) {
   const openId = (s: Session) => items(paper.sections[s.section])[s.at[s.section]].id;
   const visit = (s: Session): Session => ({ ...s, seen: { ...s.seen, [openId(s)]: true } });
-  return function reduce(s: Session | null, a: Action): Session | null {
-    if (a.type === "start") return visit(a.session);
-    if (!s || s.finished) return s;
+  return function reduce(s: Session, a: Action): Session {
+    if (s.finished) return s;
     switch (a.type) {
       case "tick": {
         // Several sections can lapse at once if the page was closed for a while.
@@ -95,11 +97,119 @@ const LOOK: Record<Status, { cls: string; text: string }> = {
   },
 };
 
-export default function ExamRunner({ paper }: { paper: PublicPaper }) {
+function newSession(paper: PublicPaper, o: Pick<Session, "attemptId" | "category" | "state" | "strict">, startedAt: number): Session {
+  return {
+    ...o, now: startedAt, section: 0,
+    endsAt: startedAt + paper.sections[0].minutes * MINUTE,
+    at: paper.sections.map(() => 0),
+    answers: {}, marked: {}, seen: { [items(paper.sections[0])[0].id]: true }, times: {}, writing: {},
+    finished: false,
+  };
+}
+/** A teacher may have edited the mock since this session was saved, so keep every position inside the paper. */
+function fit(s: Session, paper: PublicPaper): Session {
+  const section = Math.min(s.section, paper.sections.length - 1);
+  return { ...s, section, at: paper.sections.map((x, i) => Math.min(s.at[i] ?? 0, items(x).length - 1)) };
+}
+/** Asked for on the click that starts a test, which is when browsers allow it. Phones without support carry on as before. */
+const goFullScreen = () => document.documentElement.requestFullscreen?.().catch(() => {});
+
+/** A Mockzen paper: the questions are on the page already. */
+export default function ExamRunner({ paper, userId }: { paper: PublicPaper; userId: string }) {
+  const key = `mockzen:session:${userId}:${paper.examId}:${paper.sectionId ?? "full"}:${paper.set}`;
+  const [session, setSession] = useState<Session | null>(null);
+  const saved = useStored<Session>(key);
+  const [choice, setChoice] = useState({ category: "GEN" as Category, state: DEFAULT_STATE, strict: true });
+  const full = paper.sectionId === null, clerk = paper.examId?.startsWith("clerk");
+  if (session) return <Exam paper={paper} initial={session} storageKey={key} />;
+  return (
+    <Intro
+      title={paper.title}
+      back="/mocks"
+      negative={paper.negative}
+      rows={paper.sections.map((s) => ({ id: s.id, name: s.name, count: items(s).length, marks: s.marks, minutes: s.minutes }))}
+      resumable={!!saved}
+      onResume={() => {
+        const x = readJson<Session>(key);
+        if (x) setSession(fit(x, paper));
+        goFullScreen();
+      }}
+      onStart={() => {
+        goFullScreen();
+        setSession(newSession(paper, { ...choice, attemptId: crypto.randomUUID() }, Date.now()));
+      }}
+    >
+      {full && (
+        <div className="mt-8 grid gap-5">
+          {clerk ? (
+            <label className="grid gap-1.5 font-semibold text-ink">
+              State you are applying for
+              <select className="field" value={choice.state} onChange={(e) => setChoice({ ...choice, state: e.target.value })}>{CLERK_STATES.map((c) => <option key={c}>{c}</option>)}</select>
+            </label>
+          ) : (
+            <label className="grid gap-1.5 font-semibold text-ink">
+              Category for your cut-off
+              <select className="field" value={choice.category} onChange={(e) => setChoice({ ...choice, category: e.target.value as Category })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+            </label>
+          )}
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border-[1.5px] border-line bg-white p-4">
+            <input type="checkbox" checked={choice.strict} onChange={(e) => setChoice({ ...choice, strict: e.target.checked })} className="mt-0.5 size-5 shrink-0 accent-violet" />
+            <span><span className="font-semibold text-ink">Real exam timing</span><br />Each section stays open until its time runs out. Turn this off to move on early.</span>
+          </label>
+        </div>
+      )}
+    </Intro>
+  );
+}
+
+export interface MockInfo {
+  code: string;
+  title: string;
+  description: string;
+  teacher: string;
+  negative: number;
+  rows: { id: string; name: string; count: number; marks: number; minutes: number }[];
+  /** An attempt is already running. */
+  open: boolean;
+  /** Why it cannot be started now. */
+  closed: string | null;
+  opensAt: string | null;
+  notes: string[];
+}
+
+/** A teacher's mock: the server opens the attempt, starts its clock and only then sends the questions. */
+export function TeacherExam({ info }: { info: MockInfo }) {
+  const [exam, setExam] = useState<{ paper: PublicPaper; session: Session; key: string } | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  if (exam) return <Exam paper={exam.paper} initial={exam.session} storageKey={exam.key} />;
+  const start = async () => {
+    goFullScreen();
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: info.code }) });
+      const d = (await res.json()) as { attemptId: string; elapsed: number; strict: boolean; paper: PublicPaper; error?: string };
+      if (!res.ok) throw new Error(d.error);
+      const key = `mockzen:session:${d.attemptId}`, saved = readJson<Session>(key);
+      const session = saved ? fit(saved, d.paper) : newSession(d.paper, { attemptId: d.attemptId, category: "GEN", state: DEFAULT_STATE, strict: d.strict }, Date.now() - d.elapsed);
+      setExam({ paper: d.paper, session, key });
+    } catch (e) {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      setError(e instanceof Error && !(e instanceof TypeError) ? e.message : "The server could not be reached. Check your connection and try again.");
+      setBusy(false);
+    }
+  };
+  return (
+    <Intro title={info.title} by={info.teacher} code={info.code} description={info.description} back="/mocks" negative={info.negative} rows={info.rows} notes={info.notes} resumable={info.open} busy={busy} closed={info.closed} opensAt={info.opensAt} onResume={start} onStart={info.open ? undefined : start}>
+      {error && <p role="alert" className="mt-6 rounded-xl bg-no-soft p-4 font-semibold text-ink">{error}</p>}
+    </Intro>
+  );
+}
+
+function Exam({ paper, initial, storageKey: key }: { paper: PublicPaper; initial: Session; storageKey: string }) {
   const router = useRouter();
-  const key = `mockzen:session:${paper.examId}:${paper.sectionId ?? "full"}:${paper.set}`;
   const reducer = useMemo(() => makeReducer(paper), [paper]);
-  const [s, send] = useReducer(reducer, null);
+  const [s, send] = useReducer(reducer, initial);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<"section" | "submit" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -108,15 +218,15 @@ export default function ExamRunner({ paper }: { paper: PublicPaper }) {
   const sending = useRef(false);
 
   useEffect(() => {
-    if (s) writeJson(key, s);
+    writeJson(key, s);
   }, [s, key]);
 
-  const tabs = useRef<HTMLOListElement>(null), current = s?.section;
+  const tabs = useRef<HTMLOListElement>(null), current = s.section;
   useEffect(() => {
-    tabs.current?.children[current ?? 0]?.scrollIntoView({ inline: "center", block: "nearest" });
+    tabs.current?.children[current]?.scrollIntoView({ inline: "center", block: "nearest" });
   }, [current]);
 
-  const running = !!s && !s.finished;
+  const running = !s.finished;
   useEffect(() => {
     if (!running) return;
     const tick = () => send({ type: "tick", now: Date.now() });
@@ -139,48 +249,35 @@ export default function ExamRunner({ paper }: { paper: PublicPaper }) {
       const res = await fetch("/api/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ examId: paper.examId, sectionId: paper.sectionId, set: paper.set, category: session.category, state: session.state, answers: session.answers }),
+        body: JSON.stringify({
+          attemptId: session.attemptId, examId: paper.examId, sectionId: paper.sectionId, set: paper.set,
+          category: session.category, state: session.state, answers: session.answers, times: session.times, writing: session.writing,
+        } satisfies SubmitBody),
       });
-      if (!res.ok) throw new Error(String(res.status));
-      const attempt: StoredAttempt = {
-        id: crypto.randomUUID?.() ?? `${Date.now()}`,
-        title: paper.title,
-        examId: paper.examId,
-        sectionId: paper.sectionId,
-        set: paper.set,
-        submittedAt: Date.now(),
-        times: session.times,
-        writing: paper.sections
-          .flatMap((x) => x.tasks ?? [])
-          .map((task) => ({ task, choice: session.writing[task.id]?.choice ?? 0, text: session.writing[task.id]?.text ?? "" })),
-        result: (await res.json()) as GradeResult,
-      };
-      if (!saveAttempt(attempt)) {
-        setError("Your browser would not store the result. Free up site storage or leave private browsing, then submit again.");
-        sending.current = false;
-        return;
-      }
+      const d = (await res.json()) as { id: string; error?: string };
+      if (!res.ok) throw new Error(d.error);
       writeJson(key, null);
-      router.replace(`/results/${attempt.id}`);
-    } catch {
-      setError("Your answers are safe on this device, but the server could not mark them. Check your connection and submit again.");
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      router.replace(`/results/${d.id}`);
+    } catch (e) {
+      const said = e instanceof Error && !(e instanceof TypeError) && !(e instanceof SyntaxError) && e.message;
+      setError(`Your answers are safe on this device. ${said || "The server could not be reached. Check your connection and submit again."}`);
       sending.current = false;
     }
   }, [key, paper, router]);
 
-  const finished = s?.finished ? s : null;
+  const finished = s.finished ? s : null;
   useEffect(() => {
     if (!finished) return;
     const t = setTimeout(() => submit(finished), 0);
     return () => clearTimeout(t);
   }, [finished, submit]);
 
-  if (!s) return <Intro paper={paper} storageKey={key} onStart={(session) => send({ type: "start", session })} />;
   if (s.finished)
     return (
       <main className="grid min-h-dvh place-items-center p-6 text-center">
         <div role="status" className="max-w-md">
-          <h1 className="text-3xl font-extrabold">{error ? "Not submitted yet" : "Marking your paper"}</h1>
+          <h1 className="t-panel">{error ? "Not submitted yet" : "Marking your paper"}</h1>
           <p className="mt-3">{error || "Your result opens in a moment."}</p>
           {error && <button type="button" onClick={() => submit(s)} className="key mt-6">Submit again</button>}
         </div>
@@ -241,6 +338,7 @@ export default function ExamRunner({ paper }: { paper: PublicPaper }) {
         <h1 className="hidden min-w-0 truncate font-bold text-white sm:block">{paper.title}</h1>
         <p className="ml-auto shrink-0 text-sm font-semibold text-lilac">Time left</p>
         <p role="timer" className={`rounded-lg px-3 py-1 text-xl font-extrabold tabular-nums ${left < MINUTE ? "bg-no" : "bg-white/15"}`}>{clock(left)}</p>
+        <FullScreenButton />
         <button type="button" onClick={() => setPaletteOpen(true)} className="grid size-11 shrink-0 place-items-center rounded-lg bg-white/15 lg:hidden" aria-label="Open question palette">
           <svg viewBox="0 0 20 20" className="size-5" fill="currentColor" aria-hidden>
             {[2, 8, 14].flatMap((x) => [2, 8, 14].map((y) => <rect key={`${x}-${y}`} x={x} y={y} width="4" height="4" rx="1" />))}
@@ -269,7 +367,7 @@ export default function ExamRunner({ paper }: { paper: PublicPaper }) {
             <section key={id} aria-label="Question" className="turn-in p-5 sm:p-7 lg:overflow-y-auto">
               <div className="flex items-baseline justify-between gap-4 text-sm font-semibold">
                 <h2 className="text-lg font-extrabold">Question {index + 1} <span className="font-semibold text-body">of {list.length}</span></h2>
-                <span className="tabular-nums">{task ? `${task.marks} marks` : `+${+each.toFixed(2)} / −${+(each / 4).toFixed(3)}`}</span>
+                <span className="tabular-nums">{task ? `${task.marks} marks` : `+${+each.toFixed(2)} / −${+(each * paper.negative).toFixed(3)}`}</span>
               </div>
               {q && (
                 <fieldset className="mt-5 min-w-0">
@@ -314,7 +412,7 @@ export default function ExamRunner({ paper }: { paper: PublicPaper }) {
       {confirming && (
         <Modal label={confirming === "submit" ? "Submit test" : "Finish section"} onClose={() => setConfirming(null)}>
           <div className="p-6">
-            <h2 className="text-2xl font-extrabold">{confirming === "submit" ? "Submit the whole test?" : `Finish ${sec.name}?`}</h2>
+            <h2 className="t-panel">{confirming === "submit" ? "Submit the whole test?" : `Finish ${sec.name}?`}</h2>
             <p className="mt-3">
               You have answered {count("answered") + count("both")} of {list.length} in this section, with {clock(left)} left.
               {confirming === "section" ? " You cannot come back to it." : last ? " You cannot change answers after this." : " Sections you have not reached will count as skipped."}
@@ -327,22 +425,6 @@ export default function ExamRunner({ paper }: { paper: PublicPaper }) {
         </Modal>
       )}
     </main>
-  );
-}
-
-/** A bottom sheet on phones and a centred dialog on larger screens. */
-function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog ref={ref} aria-label={label} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current.close()} className="mx-auto mt-auto mb-0 w-full max-w-lg rounded-t-2xl bg-white text-body backdrop:bg-ink/60 sm:my-auto sm:rounded-2xl">
-      <div className="flex justify-end px-3 pt-2 sm:hidden">
-        <button type="button" onClick={onClose} className="min-h-11 px-3 font-semibold text-ink">Close</button>
-      </div>
-      {children}
-    </dialog>
   );
 }
 
@@ -368,82 +450,95 @@ function Writing({ task, value, onChange }: { task: WritingTask; value: { choice
   );
 }
 
-function Intro({ paper, storageKey, onStart }: { paper: PublicPaper; storageKey: string; onStart: (s: Session) => void }) {
-  const saved = useStored<Session>(storageKey);
-  const [category, setCategory] = useState<Category>("GEN");
-  const [state, setState] = useState(DEFAULT_STATE);
-  const [strict, setStrict] = useState(true);
-  const minutes = paper.sections.reduce((a, s) => a + s.minutes, 0), full = paper.sectionId === null, clerk = paper.examId.startsWith("clerk");
-  const start = () => {
-    const now = Date.now();
-    onStart({
-      category, state, strict, now,
-      section: 0,
-      endsAt: now + paper.sections[0].minutes * MINUTE,
-      at: paper.sections.map(() => 0),
-      answers: {}, marked: {}, seen: {}, times: {}, writing: {},
-      finished: false,
-    });
-  };
-  const resume = () => {
-    const session = readJson<Session>(storageKey);
-    if (session) onStart(session);
-  };
+const noChange = () => () => {};
+function onScreenChange(f: () => void) {
+  document.addEventListener("fullscreenchange", f);
+  return () => document.removeEventListener("fullscreenchange", f);
+}
+function FullScreenButton() {
+  const supported = useSyncExternalStore(noChange, () => !!document.fullscreenEnabled, () => false);
+  const on = useSyncExternalStore(onScreenChange, () => !!document.fullscreenElement, () => false);
+  if (!supported) return null;
   return (
-    <main className="wrap max-w-4xl py-10 sm:py-14">
-      <Link href="/mocks" className="inline-block py-2 font-semibold text-violet hover:underline">Back to mock tests</Link>
-      <h1 className="mt-3 text-4xl font-extrabold tracking-tight">{paper.title}</h1>
-      {saved && (
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-lilac p-5">
-          <p className="max-w-md font-semibold text-ink">You have this test in progress. The clock has kept running.</p>
-          <button type="button" className="key" onClick={resume}>Resume test</button>
+    <button type="button" onClick={() => (on ? document.exitFullscreen() : goFullScreen())} aria-label={on ? "Leave full screen" : "Full screen"} title={on ? "Leave full screen" : "Full screen"} className="grid size-11 shrink-0 place-items-center rounded-lg bg-white/15 hover:bg-white/25">
+      <svg viewBox="0 0 20 20" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d={on ? "M8 3v5H3M12 3v5h5M8 17v-5H3M12 17v-5h5" : "M3 8V3h5M17 8V3h-5M3 12v5h5M17 12v5h-5"} />
+      </svg>
+    </button>
+  );
+}
+
+interface IntroProps {
+  title: string;
+  by?: string;
+  /** A teacher's test code, shown in 3D. */
+  code?: string;
+  description?: string;
+  back: string;
+  negative: number;
+  rows: MockInfo["rows"];
+  notes?: string[];
+  resumable: boolean;
+  busy?: boolean;
+  closed?: string | null;
+  opensAt?: string | null;
+  onResume: () => void;
+  onStart?: () => void;
+  children?: React.ReactNode;
+}
+const FRACTIONS: Record<string, string> = { "0.25": "one fourth", "0.33": "one third", "0.5": "half", "1": "all" };
+
+function Intro({ title, by, code, description, back, negative, rows, notes = [], resumable, busy, closed, opensAt, onResume, onStart, children }: IntroProps) {
+  const minutes = rows.reduce((a, r) => a + r.minutes, 0), count = rows.reduce((a, r) => a + r.count, 0), marks = +rows.reduce((a, r) => a + r.marks, 0).toFixed(2);
+  return (
+    <main className="grid min-h-dvh bg-white lg:grid-cols-[1.25fr_1fr]">
+      <div className="ground flex flex-col bg-violet px-[clamp(1rem,4vw,5rem)] py-8 text-white">
+        <Link href={back} className="inline-block py-2 font-semibold hover:underline">Back to mock tests</Link>
+        <h1 className="mt-3 t-page">{title}</h1>
+        {by && <p className="mt-3 text-lg font-semibold">By {by}</p>}
+        {description && <p className="mt-3 max-w-2xl leading-relaxed whitespace-pre-line">{description}</p>}
+        <dl className="mt-5 flex flex-wrap gap-x-9 gap-y-4">
+          {[["Questions", count], ["Marks", marks], ["Minutes", minutes]].map(([k, v]) => <div key={k}><dt className="text-sm font-semibold">{k}</dt><dd className="text-3xl leading-none font-extrabold tabular-nums">{v}</dd></div>)}
+        </dl>
+        <KeyStage shapes={[code ? { kind: "code", text: code } : rows.length > 1 ? { kind: "stacks", parts: rows.map((r) => r.minutes), onViolet: true } : { kind: "palette" }]} label={code ? `The test code ${code}, built from keys.` : rows.length > 1 ? "A stack of keys for each section, sized by its time." : "A question palette filling in."} className="my-3 min-h-52 flex-1" />
+        <div className="overflow-x-auto rounded-2xl bg-white text-body">
+          <table className="w-full text-left text-sm tabular-nums">
+            <thead className="text-sm text-ink">
+              <tr>{["Section", "Questions", "Marks", "Time"].map((h) => <th key={h} className="p-2.5 sm:px-4 sm:py-2.5">{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.id} className="border-t border-line">
+                  <td className="p-2.5 font-semibold text-ink sm:px-4 sm:py-2.5">{s.name}</td>
+                  <td className="p-2.5 sm:px-4 sm:py-2.5">{s.count}</td>
+                  <td className="p-2.5 sm:px-4 sm:py-2.5">{+s.marks.toFixed(2)}</td>
+                  <td className="p-2.5 whitespace-nowrap sm:px-4 sm:py-2.5">{s.minutes} min</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      )}
-      <div className="mt-8 overflow-x-auto rounded-2xl border border-line">
-        <table className="w-full text-left text-sm tabular-nums sm:text-base">
-          <thead className="bg-mist text-sm text-ink">
-            <tr>{["Section", "Questions", "Marks", "Time"].map((h) => <th key={h} className="p-2.5 sm:p-3.5">{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {paper.sections.map((s) => (
-              <tr key={s.id} className="border-t border-line">
-                <td className="p-2.5 font-semibold text-ink sm:p-3.5">{s.name}</td>
-                <td className="p-2.5 sm:p-3.5">{items(s).length}</td>
-                <td className="p-2.5 sm:p-3.5">{s.marks}</td>
-                <td className="p-2.5 whitespace-nowrap sm:p-3.5">{s.minutes} min</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
       </div>
-      <h2 className="mt-10 text-2xl font-extrabold">Before you start</h2>
-      <ul className="mt-4 grid list-disc gap-2.5 pl-5 leading-relaxed">
-        <li>The test runs for {minutes} minutes and the clock cannot be paused. If the page closes, come back here to resume.</li>
-        <li>A wrong answer costs one fourth of that question&apos;s marks. A skipped question costs nothing.</li>
-        {full && <li>Sections open one at a time and cannot be reopened.</li>}
-        <li>Your choice is saved as soon as you select it. An answer marked for review still counts.</li>
-        <li>Keep rough paper ready. Calculators are not allowed in the real exam.</li>
-      </ul>
-      {full && (
-        <div className="mt-8 grid gap-5">
-          {clerk ? (
-            <label className="grid max-w-sm gap-1.5 font-semibold text-ink">
-              State you are applying for
-              <select className="field" value={state} onChange={(e) => setState(e.target.value)}>{CLERK_STATES.map((c) => <option key={c}>{c}</option>)}</select>
-            </label>
-          ) : (
-            <label className="grid max-w-sm gap-1.5 font-semibold text-ink">
-              Category for your cut-off
-              <select className="field" value={category} onChange={(e) => setCategory(e.target.value as Category)}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
-            </label>
-          )}
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl border-[1.5px] border-line p-4">
-            <input type="checkbox" checked={strict} onChange={(e) => setStrict(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-violet" />
-            <span><span className="font-semibold text-ink">Real exam timing</span><br />Each section stays open until its time runs out. Turn this off to move on early.</span>
-          </label>
-        </div>
-      )}
-      <button type="button" className="key mt-8 px-8 text-lg" onClick={start}>{saved ? "Start again from the beginning" : "Start the test"}</button>
+      <div className="flex flex-col justify-center px-[clamp(1rem,4vw,5rem)] py-10">
+        <h2 className="t-page">Before you start</h2>
+        <ul className="mt-5 grid list-disc gap-2.5 pl-5 leading-relaxed">
+          <li>The test runs for {minutes} minutes and the clock cannot be paused. If the page closes, come back here to resume.</li>
+          <li>{negative ? `A wrong answer costs ${FRACTIONS[negative] ?? `${negative * 100}%`} of that question's marks. A skipped question costs nothing.` : "There is no negative marking."}</li>
+          {rows.length > 1 && <li>Sections open one at a time and cannot be reopened.</li>}
+          <li>Your choice is saved as soon as you select it. An answer marked for review still counts.</li>
+          {notes.map((n) => <li key={n}>{n}</li>)}
+        </ul>
+        {resumable && <p className="mt-6 rounded-xl bg-lilac p-4 font-semibold text-ink">You have this test in progress. The clock has kept running.</p>}
+        {children}
+        {closed && !resumable ? (
+          <p className="mt-8 rounded-xl bg-mist p-4 font-semibold text-ink">{closed === "opens" && opensAt ? <>This mock opens on <LocalTime iso={opensAt} />.</> : closed}</p>
+        ) : (
+          <div className="mt-8 flex flex-wrap gap-3">
+            {resumable && <button type="button" className="key px-6" disabled={busy} onClick={onResume}>{busy ? "Opening" : "Resume test"}</button>}
+            {onStart && <button type="button" className={`key px-6 ${resumable ? "key-plain" : ""}`} disabled={busy} onClick={onStart}>{busy ? "Opening" : resumable ? "Start again" : "Start the test"}</button>}
+          </div>
+        )}
+      </div>
     </main>
   );
 }

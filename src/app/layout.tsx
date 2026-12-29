@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { Montserrat } from "next/font/google";
+import { Anek_Latin } from "next/font/google";
 import "./globals.css";
 
-const montserrat = Montserrat({ variable: "--font-montserrat", subsets: ["latin"] });
+// The width axis gives headlines their broad cut.
+const anek = Anek_Latin({ variable: "--font-anek", subsets: ["latin"], axes: ["wdth"] });
 
 export const metadata: Metadata = {
   title: { default: "MockZen: SBI PO and Clerk mock tests", template: "%s | MockZen" },
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" data-scroll-behavior="smooth">
-      <body className={`${montserrat.variable} antialiased`}>{children}</body>
+      <body className={`${anek.variable} antialiased`}>{children}</body>
     </html>
   );
 }

@@ -95,6 +95,7 @@ export function publicPaper(p: Paper): PublicPaper {
   return {
     examId: p.exam.id,
     title: section ? `${p.exam.title}: ${section.name}${setsFor(section.id) > 1 ? `, Set ${p.set}` : ""}` : `${p.exam.title}: Full Mock`,
+    negative: NEGATIVE,
     sectionId: p.sectionId,
     set: p.set,
     sections: p.sections.map((s) => ({
@@ -104,23 +105,32 @@ export function publicPaper(p: Paper): PublicPaper {
   };
 }
 
-export function gradePaper(p: Paper, body: Pick<SubmitBody, "answers" | "category" | "state">): Omit<GradeResult, "token"> {
+/** Marks answers and keeps a copy of every question, so later edits to a mock never change a past result. */
+export function gradeSections(input: { id: string; name: string; marks: number; questions: Question[] }[], answers: Record<string, number>, negative: number) {
   const review: GradeResult["review"] = [];
-  const sections = p.sections
-    .filter((s) => s.id !== "descriptive")
-    .map((s) => {
-      let correct = 0, wrong = 0;
-      for (const q of s.questions) {
-        const a = Object.hasOwn(body.answers, q.id) ? body.answers[q.id] : null;
-        const chosen = typeof a === "number" && Number.isInteger(a) && a >= 0 && a < 5 ? a : null;
-        if (chosen === q.answer) correct++;
-        else if (chosen !== null) wrong++;
-        review.push({ ...q, sectionId: s.id, chosen });
-      }
-      const each = s.marks / s.questions.length;
-      return { id: s.id, name: s.name, total: s.questions.length, correct, wrong, skipped: s.questions.length - correct - wrong, marks: s.marks, score: round(each * (correct - wrong * NEGATIVE)) };
-    });
-  const score = round(sections.reduce((a, s) => a + s.score, 0));
+  const sections = input.map((s) => {
+    let correct = 0, wrong = 0;
+    for (const q of s.questions) {
+      const a = Object.hasOwn(answers, q.id) ? answers[q.id] : null;
+      const chosen = typeof a === "number" && Number.isInteger(a) && a >= 0 && a < q.options.length ? a : null;
+      if (chosen === q.answer) correct++;
+      else if (chosen !== null) wrong++;
+      review.push({ ...q, sectionId: s.id, chosen });
+    }
+    const each = s.marks / s.questions.length;
+    return { id: s.id, name: s.name, total: s.questions.length, correct, wrong, skipped: s.questions.length - correct - wrong, marks: s.marks, score: round(each * (correct - wrong * negative)) };
+  });
+  return { sections, review, score: round(sections.reduce((a, s) => a + s.score, 0)), outOf: round(sections.reduce((a, s) => a + s.marks, 0)) };
+}
+
+export function gradePaper(p: Paper, body: Pick<SubmitBody, "answers" | "category" | "state">): GradeResult {
+  const graded = gradeSections(p.sections.filter((s) => s.id !== "descriptive"), body.answers, NEGATIVE);
   const cutoff = p.sectionId === null ? cutoffFor(p.exam, body.category, body.state) : null;
-  return { sections, score, outOf: sections.reduce((a, s) => a + s.marks, 0), cutoff, qualified: !!cutoff && score >= cutoff.value, review };
+  return { ...graded, cutoff, qualified: !!cutoff && graded.score >= cutoff.value };
+}
+
+/** Fresh quant or reasoning questions for a teacher's mock. */
+export function bankQuestions(kind: "quant" | "reasoning", exam: ExamId, seed: string): Question[] {
+  const rng = new Rng(`bank:${kind}:${exam}:${seed}`);
+  return (kind === "quant" ? quant : reasoning)[exam](rng).map((q, i) => ({ ...q, id: `${seed}${i + 1}` }));
 }

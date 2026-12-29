@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { INTERVIEW_QUESTIONS } from "@/lib/interview";
-import { useAttempts, useStored, writeJson } from "@/lib/store";
-import type { ChatTurn, InterviewReport, StoredAttempt } from "@/lib/types";
+import { useStored, writeJson } from "@/lib/store";
+import type { AttemptSummary, ChatTurn, InterviewReport } from "@/lib/types";
 import VoiceOrb, { type OrbMood } from "./VoiceOrb";
 
 interface Profile {
@@ -13,67 +13,57 @@ interface Profile {
   language: "English" | "Hindi" | "Hinglish";
 }
 interface Saved {
-  profile: Profile;
+  profile?: Profile;
   turns: ChatTurn[];
   report?: InterviewReport;
 }
 
-const WEEK = 7 * 24 * 3600 * 1000;
-const short = (a: StoredAttempt) => a.result.cutoff!.value - a.result.score;
+const short = (a: AttemptSummary) => a.cutoff!.value - a.score;
 
-export default function InterviewRoom({ wanted }: { wanted?: string }) {
-  const list = useAttempts();
-  if (list === undefined) return <p role="status" className="wrap py-20">Loading</p>;
-  const all = list ?? [], cleared = all.filter((a) => a.result.qualified);
-  const attempt = cleared.find((a) => a.id === wanted) ?? cleared[0];
-  if (attempt) return <Room key={attempt.id} a={attempt} />;
-  return <Locked best={all.filter((a) => a.result.cutoff).sort((x, y) => short(x) - short(y))[0]} />;
+export default function InterviewRoom({ attempt, best, report }: { attempt?: AttemptSummary; best?: AttemptSummary; report: InterviewReport | null }) {
+  return attempt ? <Room key={attempt.id} a={attempt} report={report} /> : <Locked best={best} />;
 }
 
-function Locked({ best }: { best?: StoredAttempt }) {
+function Locked({ best }: { best?: AttemptSummary }) {
   return (
     <section className="bg-ink text-lilac">
-      <div className="wrap grid items-center gap-8 py-16 lg:min-h-[36rem] lg:grid-cols-2">
+      <div className="wrap grid items-center gap-8 py-10 lg:min-h-[calc(100dvh-3.5rem)] lg:grid-cols-2">
         <div>
-          <h1 className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl">The interview room is locked</h1>
-          <p className="mt-4 max-w-lg text-lg leading-relaxed">Score at or above the cut-off in any full mock to open it. You then have seven days to sit an interview of {INTERVIEW_QUESTIONS} questions with an AI panel and get a report.</p>
+          <h1 className="t-page text-white">The interview room is locked</h1>
+          <p className="mt-4 max-w-lg text-lg leading-relaxed">Score at or above the cut-off in any full mock to open it. You then sit an interview of {INTERVIEW_QUESTIONS} questions with an AI panel and get a report.</p>
           {best && <p className="mt-5 max-w-lg font-semibold text-white">Your closest attempt was {best.title}: {+short(best).toFixed(2)} marks short.</p>}
-          <Link href={best ? `/test/${best.examId}` : "/mocks"} className="key mt-8 px-7 text-lg">{best ? "Try that mock again" : "Choose a full mock"}</Link>
+          <Link href={best ? `/test/${best.examId}` : "/mocks"} className="key key-sun mt-6 px-6">{best ? "Try that mock again" : "Choose a full mock"}</Link>
         </div>
-        <VoiceOrb mood="idle" className="h-72 sm:h-96" />
+        <VoiceOrb mood="idle" className="h-72 sm:h-96 lg:h-[min(30rem,65dvh)]" />
       </div>
     </section>
   );
 }
 
-function Room({ a }: { a: StoredAttempt }) {
+function Room({ a, report }: { a: AttemptSummary; report: InterviewReport | null }) {
   const key = `mockzen:interview:${a.id}`;
   const saved = useStored<Saved>(key);
-  const save = (s: Saved | null) => writeJson(key, s);
-  if (!saved) return <Setup a={a} onReady={(profile) => save({ profile, turns: [] })} />;
-  if (saved.report) return <Report r={saved.report} onRestart={() => save(null)} />;
-  return <Live a={a} saved={saved} save={save} />;
+  const save = (s: Saved) => writeJson(key, s);
+  if (saved === undefined) return <p role="status" className="wrap py-20">Loading</p>;
+  // Starting again leaves an empty record here, which takes the place of the stored report.
+  const done = saved?.report ?? (saved ? null : report);
+  if (done) return <Report r={done} onRestart={() => save({ turns: [] })} />;
+  if (!saved?.profile) return <Setup a={a} onReady={(profile) => save({ profile, turns: [] })} />;
+  return <Live a={a} profile={saved.profile} turns={saved.turns} save={save} />;
 }
 
-function Setup({ a, onReady }: { a: StoredAttempt; onReady: (p: Profile) => void }) {
+function Setup({ a, onReady }: { a: AttemptSummary; onReady: (p: Profile) => void }) {
   const [p, setP] = useState<Profile>({ name: "", background: "", language: "English" });
-  const [expired] = useState(() => Date.now() - a.submittedAt > WEEK);
-  const blocked = expired
-    ? "This result is more than seven days old, so its interview has closed. Clear another full mock to open a new one."
-    : a.result.token
-      ? null
-      : "Interviews are not switched on yet. The site owner needs to set MOCKZEN_SECRET on the server.";
   return (
     <form
-      className="wrap max-w-3xl py-12 sm:py-16"
+      className="wrap max-w-3xl py-8"
       onSubmit={(e) => {
         e.preventDefault();
         onReady(p);
       }}
     >
-      <h1 className="text-4xl font-extrabold tracking-tight">You cleared {a.title.split(":")[0]}. The panel is ready.</h1>
+      <h1 className="t-page">You cleared {a.title.split(":")[0]}. The panel is ready.</h1>
       <p className="mt-4 text-lg leading-relaxed">You will get {INTERVIEW_QUESTIONS} questions, one at a time. Tell the panel a little about yourself so they can ask real follow-ups.</p>
-      {blocked && <p className="mt-5 rounded-xl bg-no-soft p-4 font-semibold text-ink">{blocked}</p>}
       <div className="mt-8 grid gap-6">
         <label className="grid gap-1.5 font-semibold text-ink">
           Name to use in the interview
@@ -91,7 +81,7 @@ function Setup({ a, onReady }: { a: StoredAttempt; onReady: (p: Profile) => void
         </label>
       </div>
       <p className="mt-6 text-sm">What you enter here and your answers are sent to the AI service that runs the interview. If you use the microphone, your browser may send the audio to its own speech service. Leave out ID numbers and contact details.</p>
-      <button className="key mt-6 px-8 text-lg" disabled={!!blocked}>Enter the room</button>
+      <button className="key mt-6 px-8 text-lg">Enter the room</button>
     </form>
   );
 }
@@ -117,8 +107,7 @@ const hush = () => {
 /** A dropped connection surfaces as a TypeError with browser-specific wording. */
 const reason = (e: unknown) => (e instanceof Error && !(e instanceof TypeError) ? e.message : "The connection dropped. Your answers are saved, so try again.");
 
-function Live({ a, saved, save }: { a: StoredAttempt; saved: Saved; save: (s: Saved) => void }) {
-  const { profile, turns } = saved;
+function Live({ a, profile, turns, save }: { a: AttemptSummary; profile: Profile; turns: ChatTurn[]; save: (s: Saved) => void }) {
   const [draft, setDraft] = useState(""), [partial, setPartial] = useState(""), [error, setError] = useState("");
   const [busy, setBusy] = useState<"reply" | "report" | null>(null), [mood, setMood] = useState<OrbMood>("idle"), [voice, setVoice] = useState(true);
   const [canListen] = useState(() => !!recogniser());
@@ -137,7 +126,7 @@ function Live({ a, saved, save }: { a: StoredAttempt; saved: Saved; save: (s: Sa
     speechSynthesis.speak(u);
   }
   async function post(path: string, list: ChatTurn[]) {
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: a.result.token, profile, turns: list }) });
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ attemptId: a.id, profile, turns: list }) });
     if (res.ok) return res;
     const d = await res.json().catch(() => null);
     throw new Error(d?.code === "not_configured" ? "The AI interviewer is not switched on yet. The site owner needs to add an Anthropic API key to the server." : (d?.error ?? "The server could not complete that. Try again."));
@@ -243,7 +232,7 @@ function Live({ a, saved, save }: { a: StoredAttempt; saved: Saved; save: (s: Sa
   const status = busy === "reply" ? "Thinking" : busy === "report" ? "Writing your report" : mood === "speaking" ? "Speaking" : mood === "listening" ? "Listening to you" : over ? "Interview over" : waiting ? "Not connected" : "Waiting for your answer";
   return (
     <section className="bg-ink text-lilac">
-      <div className="wrap grid grid-cols-[minmax(0,1fr)] gap-5 py-6 lg:h-[calc(100dvh-4.5rem)] lg:min-h-[36rem] lg:grid-cols-[20rem_minmax(0,1fr)] lg:py-8">
+      <div className="wrap grid grid-cols-[minmax(0,1fr)] gap-5 py-6 lg:h-[calc(100dvh-3.5rem)] lg:min-h-[36rem] lg:grid-cols-[20rem_minmax(0,1fr)] lg:py-8">
         <div className="flex items-center gap-4 lg:flex-col lg:justify-center lg:text-center">
           <VoiceOrb mood={mood} className="size-28 shrink-0 lg:h-72 lg:w-full" />
           <div>
@@ -287,8 +276,8 @@ function Live({ a, saved, save }: { a: StoredAttempt; saved: Saved; save: (s: Sa
 
 function Report({ r, onRestart }: { r: InterviewReport; onRestart: () => void }) {
   return (
-    <div className="wrap max-w-4xl py-12 sm:py-16">
-      <h1 className="text-4xl font-extrabold tracking-tight">Your interview report</h1>
+    <div className="wrap max-w-4xl py-8">
+      <h1 className="t-page">Your interview report</h1>
       <p className="mt-4 text-lg leading-relaxed">{r.verdict}</p>
       <ul className="mt-10 grid gap-6">
         {r.scores.map((s) => {
@@ -305,7 +294,7 @@ function Report({ r, onRestart }: { r: InterviewReport; onRestart: () => void })
       <div className="mt-12 grid gap-10 md:grid-cols-2">
         {([["What you did well", r.didWell], ["What to work on", r.workOn]] as const).map(([h, points]) => (
           <section key={h}>
-            <h2 className="text-2xl font-extrabold">{h}</h2>
+            <h2 className="t-panel">{h}</h2>
             <ul className="mt-4 grid list-disc gap-3 pl-5 leading-relaxed">{points.map((x) => <li key={x}>{x}</li>)}</ul>
           </section>
         ))}

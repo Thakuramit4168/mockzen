@@ -1,7 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatTurn } from "./types";
-import type { Grant } from "./token";
+import type { Standing } from "./attempts";
 
 export const MODEL = "claude-opus-5-6";
 /** If the model declines a request, the API retries it on a fallback model in the same call. */
@@ -52,11 +52,11 @@ export function readTurns(t: unknown): ChatTurn[] | null {
   return ok ? (t as ChatTurn[]) : null;
 }
 
-export function candidateNote(profile: Profile, grant: Grant) {
-  const post = grant.exam.startsWith("po") ? "Probationary Officer" : "Junior Associate (Clerk)";
+export function candidateNote(profile: Profile, a: Standing) {
+  const post = a.exam_id.startsWith("po") ? "Probationary Officer" : "Junior Associate (Clerk)";
   return `Post: SBI ${post}
 Name: ${profile.name || "not given"}
 Background, in the candidate's words: ${profile.background || "not given"}
-Mock written exam: ${grant.score} out of ${grant.outOf}. ${grant.sections.map((s) => `${s.name}: ${s.score}/${s.marks}`).join("; ")}
+Mock written exam: ${a.score} out of ${a.out_of}. ${a.sections.map((s) => `${s.name}: ${s.score}/${s.marks}`).join("; ")}
 Interview language: ${profile.language}${profile.language === "Hinglish" ? " (natural Hindi-English mix in Roman script)" : profile.language === "Hindi" ? " (Devanagari script, common English banking terms are fine)" : ""}`;
 }

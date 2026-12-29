@@ -1,37 +1,55 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #24164f;
+  --color-ink: #1d1046;
   --color-body: #51467a;
-  --color-violet: #6e24f0;
-  --color-violet-deep: #5716c9;
-  --color-lilac: #dbcef2;
-  --color-mist: #f5f1fd;
+  --color-violet: #651fea;
+  --color-violet-deep: #4310ab;
+  --color-lilac: #d9c9ff;
+  --color-mist: #f3effc;
+  --color-canvas: #f8f6fd;
   --color-line: #e3daf5;
   --color-ok: #137f4e;
   --color-ok-soft: #dff3e8;
   --color-no: #c5321f;
   --color-no-soft: #fce6e2;
   --color-amber: #e08a00;
+  --color-sun: #ffb627;
 }
 @theme inline {
-  --font-sans: var(--font-montserrat);
+  --font-sans: var(--font-anek);
 }
 
 /* In the base layer so that utilities such as text-white can override it. */
 @layer base {
   html {
+    /* Sized in rem and slightly compact; it grows a little on very large monitors. */
+    font-size: 93.75%;
     scroll-behavior: smooth;
-    scroll-padding-top: 6rem;
+    scroll-padding-top: 5rem;
+  }
+  @media (width >= 64rem) {
+    html {
+      font-size: clamp(87.5%, 62.5% + 0.31vw, 112.5%);
+    }
   }
   body {
-    background: #fff;
+    background: var(--color-canvas);
     color: var(--color-body);
-    font-family: var(--font-montserrat), Arial, Helvetica, sans-serif;
+    font-family: var(--font-anek), Arial, Helvetica, sans-serif;
   }
   h1, h2, h3, h4 {
     color: var(--color-ink);
     text-wrap: balance;
+  }
+  h1, h2 {
+    font-weight: 800;
+    font-stretch: 108%;
+    letter-spacing: -0.015em;
+  }
+  /* Headings on a coloured ground take that ground's text colour. */
+  .ground :is(h1, h2, h3) {
+    color: inherit;
   }
   button:not(:disabled), summary, select {
     cursor: pointer;
@@ -51,19 +69,19 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 2.75rem;
-  padding: 0.6rem 1.25rem;
-  border-radius: 0.75rem;
+  min-height: 2.6rem;
+  padding: 0.45rem 1.1rem;
+  border-radius: 0.7rem;
   font-weight: 700;
   color: #fff;
   background: var(--color-violet);
-  box-shadow: 0 4px 0 var(--color-violet-deep);
+  box-shadow: 0 3px 0 var(--color-violet-deep);
   transition: transform 120ms, box-shadow 120ms, background-color 120ms;
   &:hover {
-    background: #7a35f5;
+    background: #7836f5;
   }
   &:active {
-    transform: translateY(3px);
+    transform: translateY(2px);
     box-shadow: 0 1px 0 var(--color-violet-deep);
   }
   &:disabled {
@@ -74,7 +92,7 @@
 @utility key-plain {
   color: var(--color-ink);
   background: #fff;
-  box-shadow: 0 4px 0 var(--color-lilac), inset 0 0 0 1.5px var(--color-lilac);
+  box-shadow: 0 3px 0 var(--color-lilac), inset 0 0 0 1.5px var(--color-lilac);
   &:hover {
     background: var(--color-mist);
   }
@@ -82,33 +100,119 @@
     box-shadow: 0 1px 0 var(--color-lilac), inset 0 0 0 1.5px var(--color-lilac);
   }
 }
+@utility key-sun {
+  color: var(--color-ink);
+  background: var(--color-sun);
+  box-shadow: 0 3px 0 #b86f00;
+  &:hover {
+    background: #ffc654;
+  }
+  &:active {
+    box-shadow: 0 1px 0 #b86f00;
+  }
+}
+/* Quiet companions to a solid key: one for dark grounds, one for bright ones. */
+@utility key-ghost {
+  color: #fff;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px #ffffff80;
+  &:hover {
+    background: #ffffff24;
+  }
+  &:active {
+    box-shadow: inset 0 0 0 2px #fff;
+  }
+}
+@utility key-ghost-dark {
+  color: var(--color-ink);
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--color-ink);
+  &:hover {
+    background: #ffffff66;
+  }
+  &:active {
+    box-shadow: inset 0 0 0 2px var(--color-ink);
+  }
+}
 @utility field {
   width: 100%;
-  min-height: 2.75rem;
-  padding: 0.6rem 0.85rem;
+  min-height: 2.6rem;
+  padding: 0.45rem 0.8rem;
   border-radius: 0.6rem;
   border: 1.5px solid var(--color-line);
   background: #fff;
   color: var(--color-ink);
   font-weight: 500;
 }
+/* The three heading sizes used on every page. */
+@utility t-page {
+  font-size: clamp(1.75rem, 1.3rem + 1.3vw, 2.5rem);
+  line-height: 1.1;
+}
+@utility t-panel {
+  font-size: 1.3rem;
+  line-height: 1.25;
+}
+/* The one container for content. */
+@utility panel {
+  border-radius: 1rem;
+  border: 1px solid var(--color-line);
+  background: #fff;
+  padding: clamp(1rem, 0.7rem + 0.7vw, 1.5rem);
+}
 @utility wrap {
   width: 100%;
-  max-width: 76rem;
   margin-inline: auto;
-  padding-inline: clamp(1rem, 4vw, 2.5rem);
+  padding-inline: clamp(1rem, 3vw, 4rem);
 }
 
-.tilt {
-  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
-  transform-style: preserve-3d;
-  transition: transform 250ms ease-out;
+/* Fingers need larger targets, and iPhones zoom into inputs with small text. */
+@media (pointer: coarse) {
+  .key, .field {
+    min-height: 2.95rem;
+  }
+  input, select, textarea {
+    font-size: max(1rem, 16px);
+  }
 }
-.tilt > .lift {
-  transition: transform 250ms ease-out;
+/* A menu that opens on hover, on focus and on tap. */
+.menu > [data-menu] {
+  visibility: hidden;
+  opacity: 0;
+  translate: 0 -0.4rem;
+  transition: opacity 140ms, translate 140ms, visibility 140ms;
 }
-.tilt:hover > .lift {
-  transform: translateZ(var(--z, 0));
+.menu:is(:hover, :focus-within) > [data-menu] {
+  visibility: visible;
+  opacity: 1;
+  translate: none;
+}
+/* Dialogs grow from nothing instead of popping in. */
+dialog {
+  transition: opacity 180ms, translate 180ms, display 180ms allow-discrete, overlay 180ms allow-discrete;
+  opacity: 0;
+  translate: 0 0.8rem;
+}
+dialog[open] {
+  opacity: 1;
+  translate: none;
+}
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    translate: 0 0.8rem;
+  }
+}
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+  animation-duration: 180ms;
+}
+.skeleton {
+  background: linear-gradient(100deg, #ece5fa 40%, #f8f6fd 50%, #ece5fa 60%) 0 0 / 250% 100%;
+  animation: shimmer 1.3s linear infinite;
+}
+@keyframes shimmer {
+  from { background-position: 130% 0; }
+  to { background-position: -120% 0; }
 }
 .turn-in {
   animation: turn-in 260ms ease-out;
@@ -124,7 +228,7 @@
   html {
     scroll-behavior: auto;
   }
-  *, *::before, *::after {
+  *, *::before, *::after, ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }

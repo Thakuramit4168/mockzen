@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import ExamRunner from "@/components/ExamRunner";
+import { requireUser } from "@/lib/auth";
 import { buildPaper, publicPaper } from "@/lib/paper";
 import type { SectionId } from "@/lib/types";
 
@@ -24,5 +25,6 @@ export default async function TestPage(props: Props) {
   const paper = await load(props);
   if (!paper) notFound();
   const p = publicPaper(paper);
-  return <ExamRunner key={`${p.examId}:${p.sectionId}:${p.set}`} paper={p} />;
+  const user = await requireUser(`/test/${p.examId}${p.sectionId ? `?section=${p.sectionId}&set=${p.set}` : ""}`);
+  return <ExamRunner key={`${p.examId}:${p.sectionId}:${p.set}`} paper={p} userId={user.id} />;
 }

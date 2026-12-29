@@ -1,15 +1,5 @@
-import ExamCards from "@/components/ExamCards";
-import Hero from "@/components/Hero";
-import InterviewTeaser from "@/components/InterviewTeaser";
-import TargetTool from "@/components/TargetTool";
+import HomeStory from "@/components/HomeStory";
 
 export default function Home() {
-  return (
-    <>
-      <Hero />
-      <ExamCards />
-      <TargetTool />
-      <InterviewTeaser />
-    </>
-  );
+  return <HomeStory />;
 }

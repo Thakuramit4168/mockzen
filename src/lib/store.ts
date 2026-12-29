@@ -1,9 +1,7 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
-import type { StoredAttempt } from "./types";
 
-const ATTEMPTS = "mockzen:attempts";
 const listeners = new Set<() => void>();
 
 export function readJson<T>(key: string): T | null {
@@ -53,15 +51,4 @@ export function useStored<T>(key: string): T | null | undefined {
       return null;
     }
   }, [raw]);
-}
-export const useAttempts = () => useStored<StoredAttempt[]>(ATTEMPTS);
-
-/** Newest first. Old attempts are dropped if the browser runs out of room. */
-export function saveAttempt(a: StoredAttempt): boolean {
-  let list = [a, ...(readJson<StoredAttempt[]>(ATTEMPTS) ?? [])].slice(0, 15);
-  while (list.length) {
-    if (writeJson(ATTEMPTS, list)) return true;
-    list = list.slice(0, -1);
-  }
-  return false;
 }

@@ -1,2 +1,2 @@
 import "server-only";
-export { buildPaper, publicPaper, gradePaper } from "./paper-core";
+export { bankQuestions, buildPaper, gradePaper, gradeSections, publicPaper } from "./paper-core";
